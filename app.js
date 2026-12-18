@@ -2,7 +2,7 @@
 const PIECES={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
 const VALUES={p:100,n:320,b:330,r:500,q:900,k:20000};
 const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
-let state, history=[], selected=null, legalCache=[], flipped=false, thinking=false;
+let state, history=[], selected=null, legalCache=[], flipped=false, thinking=false, lastMove=null, pendingPromo=null;
 
 function initialState(){
   const board=Array.from({length:8},()=>Array(8).fill(null));
@@ -54,7 +54,7 @@ function applyMove(s,m,skipEnd=false){
   const n=clone(s),[fr,fc]=m.from,[tr,tc]=m.to,p=n.board[fr][fc];
   n.ep=m.double?[(fr+tr)/2,fc]:null;
   if(m.enPassant)n.board[fr][tc]=null;
-  n.board[tr][tc]=m.promotion?{type:'q',color:p.color}:p; n.board[fr][fc]=null;
+  n.board[tr][tc]=m.promotion?{type:m.promotion,color:p.color}:p; n.board[fr][fc]=null;
   if(m.castle==='K'){n.board[fr][5]=n.board[fr][7];n.board[fr][7]=null;}
   if(m.castle==='Q'){n.board[fr][3]=n.board[fr][0];n.board[fr][0]=null;}
   if(p.type==='k'){if(p.color==='w'){n.castling.wK=n.castling.wQ=false;}else{n.castling.bK=n.castling.bQ=false;}}
@@ -73,7 +73,7 @@ function dropTrapdoor(n){
   for(let r=0;r<8;r++)for(let c=0;c<8;c++)if(isRim(r,c)&&n.board[r][c]){fallen.push(n.board[r][c]);n.board[r][c]=null;}
   const wk=findKing(n,'w'),bk=findKing(n,'b');
   if(!wk||!bk){n.over=true;n.winner=!wk&&!bk?null:(!wk?'b':'w');n.reason=!wk&&!bk?'양쪽 킹이 모두 떨어져 무승부':((!wk?'백':'흑')+' 킹이 함정문으로 떨어졌습니다');}
-  n.fallen=fallen.map(p=>(p.color==='w'?'백 ':'흑 ')+p.type.toUpperCase()).join(', ');
+  n.fallen=fallen;
 }
 function legalMoves(s,color=s.turn){
   const out=[];
@@ -85,7 +85,7 @@ function updateGameEnd(n){
   const moves=legalMoves(n,n.turn);
   if(moves.length===0){n.over=true;if(inCheck(n,n.turn)){n.winner=opp(n.turn);n.reason='체크메이트';}else{n.winner=null;n.reason='스테일메이트 무승부';}}
 }
-function moveText(m){if(m.castle)return m.castle==='K'?'O-O':'O-O-O';return (m.piece==='p'?'':m.piece.toUpperCase())+(m.capture?'x':'')+sqName(m.to[0],m.to[1])+(m.promotion?'=Q':'');}
+function moveText(m){if(m.castle)return m.castle==='K'?'O-O':'O-O-O';return (m.piece==='p'?'':m.piece.toUpperCase())+(m.capture?'x':'')+sqName(m.to[0],m.to[1])+(m.promotion?'='+m.promotion.toUpperCase():'');}
 
 function evaluate(s){
   if(s.over)return s.winner==='w'?100000:s.winner==='b'?-100000:0;
@@ -105,9 +105,9 @@ function search(s,depth,alpha,beta){
 }
 function engineMove(){
   const level=document.querySelector('#level').value;
-  const cfg={easy:{depth:1,blunder:.45,pool:8},medium:{depth:2,blunder:.15,pool:4},hard:{depth:3,blunder:.03,pool:2},master:{depth:3,blunder:0,pool:1}}[level];
+  const cfg={easy:{depth:1,blunder:.65,pool:14,noise:90},medium:{depth:2,blunder:.18,pool:5,noise:25},hard:{depth:3,blunder:.04,pool:2,noise:6},master:{depth:3,blunder:0,pool:1,noise:0}}[level];
   const moves=legalMoves(state); if(!moves.length)return null;
-  const scored=moves.map(m=>({m,score:search(applyMove(state,m),cfg.depth-1,-Infinity,Infinity)+(Math.random()*8-4)}));
+  const scored=moves.map(m=>({m,score:search(applyMove(state,m),cfg.depth-1,-Infinity,Infinity)+(Math.random()*cfg.noise-cfg.noise/2)}));
   scored.sort((a,b)=>state.turn==='w'?b.score-a.score:a.score-b.score);
   if(Math.random()<cfg.blunder)return scored[Math.floor(Math.random()*Math.min(cfg.pool,scored.length))].m;
   return scored[0].m;
@@ -121,7 +121,7 @@ function render(){
   for(const r of rows)for(const c of cols){
     const btn=document.createElement('button');const p=state.board[r][c];
     btn.className='square '+(((r+c)%2)?'dark':'light')+(isRim(r,c)&&!state.dropped?' rim':'')+(state.dropped&&isRim(r,c)?' fallen':'');
-    if(selected&&selected[0]===r&&selected[1]===c)btn.classList.add('selected');
+    if(selected&&selected[0]===r&&selected[1]===c)btn.classList.add('selected'); if(lastMove&&((lastMove.from[0]===r&&lastMove.from[1]===c)||(lastMove.to[0]===r&&lastMove.to[1]===c)))btn.classList.add('last'); if(p&&p.type==='k'&&inCheck(state,p.color))btn.classList.add('check');
     const lm=legalCache.find(m=>m.to[0]===r&&m.to[1]===c); if(lm)btn.classList.add(lm.capture?'capture':'legal');
     btn.textContent=state.dropped&&isRim(r,c)?'✕':p?PIECES[p.type]:'';
     if(p)btn.classList.add(p.color==='w'?'white-piece':'black-piece');
@@ -129,19 +129,20 @@ function render(){
   }
   const turnName=state.turn==='w'?'백':'흑';
   $('#status').textContent=state.over?(state.winner?`${state.winner==='w'?'백':'흑'} 승리 — ${state.reason}`:`무승부 — ${state.reason}`):`${turnName} 차례${inCheck(state,state.turn)?' · 체크!':''}${thinking?' · 엔진 생각 중…':''}`;
-  $('#countdown').textContent=state.dropped?'🕳️ 함정문 열림 · 6×6 보드':`함정문까지 ${Math.max(0,12-state.full+ (state.turn==='w'?1:0))}라운드`;
+  const rounds=Math.max(0,13-state.full); const cd=$('#countdown'); cd.textContent=state.dropped?'🕳️ 함정문 열림 · 6×6 보드':rounds<=2?`⚠️ 위험! 흑 ${state.full}수 · 테두리에서 나가세요`:`함정문까지 ${rounds}라운드`; cd.className='countdown'+(state.dropped?' open':rounds<=2?' danger':''); const fallenEl=$('#fallen'); if(fallenEl)fallenEl.textContent=state.fallen&&state.fallen.length?'추락: '+state.fallen.map(p=>PIECES[p.type]).join(' '):'';
   $('#moves').innerHTML=history.map((h,i)=>i%2===0?`<li>${h.text}${history[i+1]?' '+history[i+1].text:''}</li>`:'').join('');
 }
 function humanTurn(){return $('#mode').value==='local'||state.turn===$('#side').value;}
 function clickSquare(r,c){
   if(state.over||thinking||!humanTurn())return;
   const dest=legalCache.find(m=>m.to[0]===r&&m.to[1]===c);
-  if(dest){doMove(dest);return;}
+  if(dest){if(dest.promotion&&humanTurn()){pendingPromo=dest;showPromo(dest.color);return;}doMove(dest);return;}
   const p=state.board[r][c];
   if(p&&p.color===state.turn){selected=[r,c];legalCache=legalMoves(state).filter(m=>m.from[0]===r&&m.from[1]===c);}else{selected=null;legalCache=[];}
   render();
 }
-function doMove(m){
+function showPromo(color){const box=$('#promo'),choices=$('#promoChoices');choices.innerHTML='';['q','r','b','n'].forEach(t=>{const b=document.createElement('button');b.textContent=PIECES[t];b.className=color==='w'?'white-piece':'black-piece';b.onclick=()=>{box.classList.add('hidden');doMove({...pendingPromo,promotion:t});pendingPromo=null;};choices.appendChild(b);});box.classList.remove('hidden');}
+function doMove(m){lastMove=m;
   history.push({state:clone(state),text:moveText(m)});
   state=applyMove(state,m);selected=null;legalCache=[];render();maybeEngine();
 }
@@ -150,10 +151,10 @@ function maybeEngine(){
   thinking=true;render();
   setTimeout(()=>{const m=engineMove();thinking=false;if(m)doMove(m);else render();},80);
 }
-function newGame(){state=initialState();history=[];selected=null;legalCache=[];thinking=false;flipped=$('#side').value==='b'&&$('#mode').value==='engine';render();maybeEngine();}
+function newGame(){state=initialState();history=[];selected=null;legalCache=[];thinking=false;lastMove=null;pendingPromo=null;flipped=$('#side').value==='b'&&$('#mode').value==='engine';render();maybeEngine();}
 if(typeof document!=='undefined'){$('#newGame').onclick=newGame;
 $('#mode').onchange=newGame;$('#side').onchange=newGame;
 $('#flip').onclick=()=>{flipped=!flipped;render();};
-$('#undo').onclick=()=>{if(thinking||!history.length)return;const steps=$('#mode').value==='engine'&&history.length>=2?2:1;let last;for(let i=0;i<steps;i++)last=history.pop();state=last.state;selected=null;legalCache=[];render();};
+$('#undo').onclick=()=>{if(thinking||!history.length)return;const steps=$('#mode').value==='engine'&&history.length>=2?2:1;let last;for(let i=0;i<steps;i++)last=history.pop();state=last.state;selected=null;legalCache=[];lastMove=null;render();};
 newGame();}
 if(typeof module!=='undefined')module.exports={initialState,legalMoves,applyMove,dropTrapdoor,isRim};
