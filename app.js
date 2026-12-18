@@ -159,6 +159,18 @@ function playTrapdoorSound(){const ctx=ensureAudio();if(!ctx)return;const t0=ctx
   // thud
   const th=ctx.createOscillator(),tg=ctx.createGain();th.type='sine';th.frequency.setValueAtTime(90,t0+1.05);th.frequency.exponentialRampToValueAtTime(38,t0+1.45);tg.gain.setValueAtTime(.35,t0+1.05);tg.gain.exponentialRampToValueAtTime(.0001,t0+1.55);th.connect(tg).connect(ctx.destination);th.start(t0+1.05);th.stop(t0+1.6);
 }
+
+function tone(freq,dur,type='sine',gain=.12,delay=0,slideTo=null){const ctx=ensureAudio();if(!ctx)return;const t0=ctx.currentTime+delay;const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.setValueAtTime(freq,t0);if(slideTo)o.frequency.exponentialRampToValueAtTime(slideTo,t0+dur);g.gain.setValueAtTime(.0001,t0);g.gain.exponentialRampToValueAtTime(gain,t0+.012);g.gain.exponentialRampToValueAtTime(.0001,t0+dur);o.connect(g).connect(ctx.destination);o.start(t0);o.stop(t0+dur+.05);}
+function thock(gain=.16,delay=0){const ctx=ensureAudio();if(!ctx)return;const t0=ctx.currentTime+delay;const len=ctx.sampleRate*.07;const buf=ctx.createBuffer(1,len,ctx.sampleRate);const d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2);const src=ctx.createBufferSource();src.buffer=buf;const f=ctx.createBiquadFilter();f.type='lowpass';f.frequency.value=900;const g=ctx.createGain();g.gain.setValueAtTime(gain,t0);g.gain.exponentialRampToValueAtTime(.0001,t0+.09);src.connect(f).connect(g).connect(ctx.destination);src.start(t0);tone(180,.09,'sine',gain*.7,delay,90);}
+function playMoveSound(m,after){
+  if(after.over&&after.winner){thock(.2);tone(523,.18,'triangle',.12,.08);tone(784,.28,'triangle',.12,.2);return;}
+  if(after.over){thock(.14);tone(330,.25,'triangle',.09,.08);return;}
+  if(m.castle){thock(.13);thock(.13,.13);return;}
+  if(m.capture){thock(.22);tone(140,.14,'square',.05,0,70);}
+  else thock(.13);
+  if(m.promotion)tone(880,.2,'triangle',.1,.08,1320);
+  if(inCheck(after,after.turn)){tone(988,.14,'triangle',.11,.1);tone(1319,.2,'triangle',.11,.22);}
+}
 function animateTrapdoor(preview,after){
   animating=true;state=preview;render();
   const board=$('#board');board.classList.add('shake');
@@ -169,6 +181,7 @@ function animateTrapdoor(preview,after){
 function doMove(m){ensureAudio();
   history.push({state:clone(state),text:moveText(m)});
   const before=state, after=applyMove(state,m);selected=null;legalCache=[];
+  playMoveSound(m,after);
   if(!before.dropped&&after.dropped){const previewState=clone(before);previewState.full=11;const preview=applyMove(previewState,m,true);preview.dropped=false;animateTrapdoor(preview,after);return;}
   state=after;render();maybeEngine();
 }
@@ -185,4 +198,4 @@ $('#undo').onclick=()=>{if(thinking||!history.length)return;const steps=$('#mode
 const muteBtn=$('#mute');if(muteBtn)muteBtn.onclick=()=>{muted=!muted;muteBtn.textContent=muted?'소리 켜기':'소리 끄기';if(!muted)ensureAudio();};
 document.addEventListener('pointerdown',ensureAudio,{once:true});
 newGame();}
-if(typeof module!=='undefined')module.exports={initialState,legalMoves,applyMove,dropTrapdoor,isRim,playTrapdoorSound};
+if(typeof module!=='undefined')module.exports={initialState,legalMoves,applyMove,dropTrapdoor,isRim,playTrapdoorSound,playMoveSound,inCheck};
