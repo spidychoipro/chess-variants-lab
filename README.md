@@ -3,7 +3,7 @@
 ▶ 플레이: https://spidychoipro.github.io/chess-variants-lab/
 
 
-모든 체스 변종을 한곳에 모으는 프로젝트입니다. 첫 변종은 Trap Door Chess이며, 역개구리 체스와 No Castling도 플레이할 수 있습니다.
+모든 체스 변종을 한곳에 모으는 프로젝트입니다. 첫 변종은 Trap Door Chess이며, 역개구리 체스, No Castling, King of the Hill, 3-Check도 플레이할 수 있습니다.
 
 ## Trap Door Chess
 
@@ -32,3 +32,7 @@ Fairy-Stockfish WASM은 GitHub Pages의 COOP/COEP 헤더 제한 때문에 안정
 ## 실행
 
 `index.html`을 브라우저로 열거나 GitHub Pages에서 플레이하세요.
+
+## 개발
+
+`npm test`로 로직/반응형/접근성 회귀 테스트를 실행합니다. Fairy-Stockfish 조사는 `docs/fairy-stockfish.md`를 보세요.
