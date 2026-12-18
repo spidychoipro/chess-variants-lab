@@ -9,7 +9,7 @@ function initialState(variant='trapdoor'){
   const fen=variant==='frog'?'pppppppp/rnbqkbnr/8/8/8/8/RNBQKBNR/PPPPPPPP':START;
   fen.split('/').forEach((row,r)=>{let c=0;for(const ch of row){if(/\d/.test(ch))c+=+ch;else{board[r][c++]={type:ch.toLowerCase(),color:ch===ch.toUpperCase()?'w':'b'};}}});
   const noCastle=variant!=='trapdoor';
-  return {board,turn:'w',variant,castling:{wK:!noCastle,wQ:!noCastle,bK:!noCastle,bQ:!noCastle},ep:null,half:0,full:1,dropped:false,over:false,winner:null,reason:'',lastMove:null,captured:[],fallenPieces:[]};
+  return {board,turn:'w',variant,castling:{wK:!noCastle,wQ:!noCastle,bK:!noCastle,bQ:!noCastle},ep:null,half:0,full:1,dropped:false,over:false,winner:null,reason:'',lastMove:null,captured:[],fallenPieces:[],positionCounts:{}};
 }
 const inside=(r,c)=>r>=0&&r<8&&c>=0&&c<8;
 const isRim=(r,c)=>r===0||r===7||c===0||c===7;
@@ -63,7 +63,7 @@ function applyMove(s,m,skipEnd=false){
   const rookRights={'7,0':'wQ','7,7':'wK','0,0':'bQ','0,7':'bK'};
   if(rookRights[fr+','+fc])n.castling[rookRights[fr+','+fc]]=false;
   if(rookRights[tr+','+tc])n.castling[rookRights[tr+','+tc]]=false;
-  const wasBlack=p.color==='b';
+  n.half=(p.type==='p'||m.capture)?0:(s.half||0)+1; const wasBlack=p.color==='b';
   if(wasBlack)n.full++;
   n.turn=opp(p.color);
   if(wasBlack&&s.full===12&&!n.dropped&&n.variant==='trapdoor')dropTrapdoor(n);
@@ -82,8 +82,14 @@ function legalMoves(s,color=s.turn){
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){const p=s.board[r][c];if(p&&p.color===color)for(const m of pseudoMoves(s,r,c)){const n=applyMove({...clone(s),turn:color},m,true); if(findKing(n,color)&&!inCheck(n,color))out.push(m);}}
   return out;
 }
+function positionKey(n){return n.board.map(row=>row.map(p=>p?(p.color+p.type):'..').join('')).join('/')+n.turn+JSON.stringify(n.castling)+(n.ep?n.ep.join(','):'-')+(n.dropped?'D':'');}
+function insufficientMaterial(n){const ps=[];for(const row of n.board)for(const p of row)if(p&&p.type!=='k')ps.push(p);return ps.length===0||(ps.length===1&&['b','n'].includes(ps[0].type));}
 function updateGameEnd(n){
   if(n.over)return;
+  const key=positionKey(n); n.positionCounts=n.positionCounts||{}; n.positionCounts[key]=(n.positionCounts[key]||0)+1;
+  if(n.half>=100){n.over=true;n.winner=null;n.reason='50수 규칙 무승부';return;}
+  if(n.positionCounts[key]>=3){n.over=true;n.winner=null;n.reason='3회 반복 무승부';return;}
+  if(insufficientMaterial(n)){n.over=true;n.winner=null;n.reason='기물 부족 무승부';return;}
   const moves=legalMoves(n,n.turn);
   if(moves.length===0){n.over=true;if(inCheck(n,n.turn)){n.winner=opp(n.turn);n.reason='체크메이트';}else{n.winner=null;n.reason='스테일메이트 무승부';}}
 }
@@ -130,7 +136,7 @@ function render(){
     btn.dataset.r=r;btn.dataset.c=c;
     if(state.dropped&&isRim(r,c)&&!animating)btn.innerHTML='<span class="hole"></span>';
     else if(p){const sp=document.createElement('span');sp.className='piece '+(p.color==='w'?'white-piece':'black-piece');sp.textContent=PIECES[p.type];btn.appendChild(sp);}
-    btn.title=sqName(r,c); btn.onclick=()=>clickSquare(r,c); board.appendChild(btn);
+    btn.title=sqName(r,c);btn.setAttribute('aria-label',sqName(r,c)+(p?` ${(p.color==='w'?'백':'흑')} ${p.type}`:' 빈 칸')); btn.onclick=()=>clickSquare(r,c); board.appendChild(btn);
   }
   const turnName=state.turn==='w'?'백':'흑';
   $('#status').textContent=state.over?(state.winner?`${state.winner==='w'?'백':'흑'} 승리 — ${state.reason}`:`무승부 — ${state.reason}`):`${turnName} 차례${inCheck(state,state.turn)?' · 체크!':''}${thinking?' · 엔진 생각 중…':''}`;

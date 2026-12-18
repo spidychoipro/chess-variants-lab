@@ -3,7 +3,7 @@
 ▶ 플레이: https://spidychoipro.github.io/chess-variants-lab/
 
 
-모든 체스 변종을 한곳에 모으는 프로젝트입니다. 첫 변종은 Trap Door Chess입니다.
+모든 체스 변종을 한곳에 모으는 프로젝트입니다. 첫 변종은 Trap Door Chess이며, 역개구리 체스와 No Castling도 플레이할 수 있습니다.
 
 ## Trap Door Chess
 

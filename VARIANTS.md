@@ -49,3 +49,8 @@ https://support.chess.com/en/collections/6767818-variants
 14. Torpedo / Sideways Pawns / Capture Anything — 폰 규칙 변형 확인 필요
 15. Chaturanga / Solo / Blindfold — 별도 규칙/모드
 16. 4 Player / Bughouse / Vote — 멀티플레이 구조 필요
+
+## 추가 변종
+
+- 역개구리 체스 — 1·2랭크와 7·8랭크 교체, 구현 완료
+- No Castling — 구현 완료
