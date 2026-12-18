@@ -25,10 +25,17 @@
     <div class="board-card">
       <div id="status" class="status">백 차례</div>
       <div id="board" class="board" aria-label="Trap Door Chess board"></div>
-      <div class="hint">기물을 선택하면 이동 가능한 칸이 표시됩니다. 프로모션은 퀸으로 자동 진행됩니다.</div>
+      <div class="hint">기물을 선택하면 이동 가능한 칸이 표시됩니다. 마지막 수와 체크 중인 킹이 강조됩니다.</div><div id="promotion" class="promotion" hidden></div>
     </div>
 
     <aside class="panel">
+      <label>변종
+        <select id="variant">
+          <option value="trapdoor">Trap Door Chess</option>
+          <option value="frog">역개구리 체스</option>
+          <option value="no-castling">No Castling</option>
+        </select>
+      </label>
       <label>모드
         <select id="mode">
           <option value="engine">엔진과 대결</option>
@@ -56,6 +63,7 @@
         <button id="mute">소리 끄기</button>
       </div>
       <div class="engine-note" id="engineNote">엔진: 내장 JS 엔진 (함정문 규칙 반영)</div>
+      <div id="captured" class="captured"></div>
       <h2>기보</h2>
       <ol id="moves" class="moves"></ol>
       <h2>규칙</h2>
@@ -63,7 +71,7 @@
         <li>기본 규칙은 일반 체스와 같습니다.</li>
         <li>흑 12수 직후 a/h파일과 1/8랭크가 사라집니다.</li>
         <li>이후에는 b2–g7의 6×6 보드에서 계속 둡니다.</li>
-        <li>폰은 남은 보드의 마지막 랭크에서 퀸으로 승격합니다.</li>
+        <li>폰은 마지막 랭크에서 원하는 기물로 승격합니다.</li>
       </ul>
     </aside>
   </section>

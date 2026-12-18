@@ -4,10 +4,12 @@ const VALUES={p:100,n:320,b:330,r:500,q:900,k:20000};
 const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
 let state, history=[], selected=null, legalCache=[], flipped=false, thinking=false, animating=false, muted=false, audioCtx=null;
 
-function initialState(){
+function initialState(variant='trapdoor'){
   const board=Array.from({length:8},()=>Array(8).fill(null));
-  START.split('/').forEach((row,r)=>{let c=0;for(const ch of row){if(/\d/.test(ch))c+=+ch;else{board[r][c++]={type:ch.toLowerCase(),color:ch===ch.toUpperCase()?'w':'b'};}}});
-  return {board,turn:'w',castling:{wK:true,wQ:true,bK:true,bQ:true},ep:null,half:0,full:1,dropped:false,over:false,winner:null,reason:''};
+  const fen=variant==='frog'?'pppppppp/rnbqkbnr/8/8/8/8/RNBQKBNR/PPPPPPPP':START;
+  fen.split('/').forEach((row,r)=>{let c=0;for(const ch of row){if(/\d/.test(ch))c+=+ch;else{board[r][c++]={type:ch.toLowerCase(),color:ch===ch.toUpperCase()?'w':'b'};}}});
+  const noCastle=variant!=='trapdoor';
+  return {board,turn:'w',variant,castling:{wK:!noCastle,wQ:!noCastle,bK:!noCastle,bQ:!noCastle},ep:null,half:0,full:1,dropped:false,over:false,winner:null,reason:'',lastMove:null,captured:[],fallenPieces:[]};
 }
 const inside=(r,c)=>r>=0&&r<8&&c>=0&&c<8;
 const isRim=(r,c)=>r===0||r===7||c===0||c===7;
@@ -20,9 +22,9 @@ function pseudoMoves(s,r,c,allowCastle=true){
   const p=s.board[r][c]; if(!p)return[];
   const moves=[]; const add=(tr,tc,extra={})=>{if(aliveSquare(s,tr,tc)){const t=s.board[tr][tc]; if(!t||t.color!==p.color)moves.push({from:[r,c],to:[tr,tc],piece:p.type,color:p.color,capture:t?t.type:null,...extra});}};
   if(p.type==='p'){
-    const dir=p.color==='w'?-1:1, start=p.color==='w'?6:1, promoRank=s.dropped?(p.color==='w'?1:6):(p.color==='w'?0:7);
+    const dir=p.color==='w'?-1:1, start=s.variant==='frog'?(p.color==='w'?7:0):(p.color==='w'?6:1), promoRank=s.dropped?(p.color==='w'?1:6):(p.color==='w'?0:7);
     const one=r+dir;
-    if(aliveSquare(s,one,c)&&!s.board[one][c]){add(one,c,{promotion:one===promoRank?'q':null}); const two=r+2*dir; if(r===start&&!s.dropped&&!s.board[two][c])add(two,c,{double:true});}
+    if(aliveSquare(s,one,c)&&!s.board[one][c]){add(one,c,{promotion:one===promoRank?'q':null}); const two=r+2*dir; if(r===start&&!s.dropped&&aliveSquare(s,two,c)&&!s.board[two][c])add(two,c,{double:true});}
     for(const dc of[-1,1]){const tr=r+dir,tc=c+dc; if(!aliveSquare(s,tr,tc))continue; const t=s.board[tr][tc]; if(t&&t.color!==p.color)add(tr,tc,{promotion:tr===promoRank?'q':null}); else if(s.ep&&s.ep[0]===tr&&s.ep[1]===tc)moves.push({from:[r,c],to:[tr,tc],piece:'p',color:p.color,capture:'p',enPassant:true});}
   }else if(p.type==='n'||p.type==='k'){
     const ds=p.type==='n'?[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]:[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
@@ -54,7 +56,7 @@ function applyMove(s,m,skipEnd=false){
   const n=clone(s),[fr,fc]=m.from,[tr,tc]=m.to,p=n.board[fr][fc];
   n.ep=m.double?[(fr+tr)/2,fc]:null;
   if(m.enPassant)n.board[fr][tc]=null;
-  n.board[tr][tc]=m.promotion?{type:'q',color:p.color}:p; n.board[fr][fc]=null;
+  if(m.capture)n.captured=[...(n.captured||[]),{type:m.capture,color:opp(p.color)}]; n.lastMove={from:[fr,fc],to:[tr,tc]}; n.board[tr][tc]=m.promotion?{type:m.promotion,color:p.color}:p; n.board[fr][fc]=null;
   if(m.castle==='K'){n.board[fr][5]=n.board[fr][7];n.board[fr][7]=null;}
   if(m.castle==='Q'){n.board[fr][3]=n.board[fr][0];n.board[fr][0]=null;}
   if(p.type==='k'){if(p.color==='w'){n.castling.wK=n.castling.wQ=false;}else{n.castling.bK=n.castling.bQ=false;}}
@@ -64,7 +66,7 @@ function applyMove(s,m,skipEnd=false){
   const wasBlack=p.color==='b';
   if(wasBlack)n.full++;
   n.turn=opp(p.color);
-  if(wasBlack&&s.full===12&&!n.dropped)dropTrapdoor(n);
+  if(wasBlack&&s.full===12&&!n.dropped&&n.variant==='trapdoor')dropTrapdoor(n);
   if(!skipEnd)updateGameEnd(n);
   return n;
 }
@@ -73,7 +75,7 @@ function dropTrapdoor(n){
   for(let r=0;r<8;r++)for(let c=0;c<8;c++)if(isRim(r,c)&&n.board[r][c]){fallen.push(n.board[r][c]);n.board[r][c]=null;}
   const wk=findKing(n,'w'),bk=findKing(n,'b');
   if(!wk||!bk){n.over=true;n.winner=!wk&&!bk?null:(!wk?'b':'w');n.reason=!wk&&!bk?'양쪽 킹이 모두 떨어져 무승부':((!wk?'백':'흑')+' 킹이 함정문으로 떨어졌습니다');}
-  n.fallen=fallen.map(p=>(p.color==='w'?'백 ':'흑 ')+p.type.toUpperCase()).join(', ');
+  n.fallenPieces=fallen; n.fallen=fallen.map(p=>(p.color==='w'?'백 ':'흑 ')+p.type.toUpperCase()).join(', ');
 }
 function legalMoves(s,color=s.turn){
   const out=[];
@@ -85,14 +87,14 @@ function updateGameEnd(n){
   const moves=legalMoves(n,n.turn);
   if(moves.length===0){n.over=true;if(inCheck(n,n.turn)){n.winner=opp(n.turn);n.reason='체크메이트';}else{n.winner=null;n.reason='스테일메이트 무승부';}}
 }
-function moveText(m){if(m.castle)return m.castle==='K'?'O-O':'O-O-O';return (m.piece==='p'?'':m.piece.toUpperCase())+(m.capture?'x':'')+sqName(m.to[0],m.to[1])+(m.promotion?'=Q':'');}
+function moveText(m){if(m.castle)return m.castle==='K'?'O-O':'O-O-O';return (m.piece==='p'?'':m.piece.toUpperCase())+(m.capture?'x':'')+sqName(m.to[0],m.to[1])+(m.promotion?'='+m.promotion.toUpperCase():'');}
 
 function evaluate(s){
   if(s.over)return s.winner==='w'?100000:s.winner==='b'?-100000:0;
   let score=0; const movesUntilDrop=s.dropped?99:Math.max(0,12-s.full);
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){const p=s.board[r][c];if(!p)continue;let v=VALUES[p.type];
     const center=3.5-Math.abs(3.5-r)-Math.abs(3.5-c); v+=center*4;
-    if(!s.dropped&&isRim(r,c))v-=movesUntilDrop<=2?VALUES[p.type]*0.85:movesUntilDrop<=5?VALUES[p.type]*0.35:20;
+    if(s.variant==='trapdoor'&&!s.dropped&&isRim(r,c))v-=movesUntilDrop<=2?VALUES[p.type]*0.85:movesUntilDrop<=5?VALUES[p.type]*0.35:20;
     score+=p.color==='w'?v:-v;}
   return score;
 }
@@ -120,7 +122,9 @@ function render(){
   const cols=flipped?[7,6,5,4,3,2,1,0]:[0,1,2,3,4,5,6,7];
   for(const r of rows)for(const c of cols){
     const btn=document.createElement('button');const p=state.board[r][c];
-    btn.className='square '+(((r+c)%2)?'dark':'light')+(isRim(r,c)&&!state.dropped?' rim':'')+(state.dropped&&isRim(r,c)?' fallen':'');
+    btn.className='square '+(((r+c)%2)?'dark':'light')+(state.variant==='trapdoor'&&isRim(r,c)&&!state.dropped?' rim':'')+(state.dropped&&isRim(r,c)?' fallen':'');
+    if(state.lastMove&&((state.lastMove.from[0]===r&&state.lastMove.from[1]===c)||(state.lastMove.to[0]===r&&state.lastMove.to[1]===c)))btn.classList.add('last-move');
+    if(p&&p.type==='k'&&inCheck(state,p.color))btn.classList.add('in-check');
     if(selected&&selected[0]===r&&selected[1]===c)btn.classList.add('selected');
     const lm=legalCache.find(m=>m.to[0]===r&&m.to[1]===c); if(lm)btn.classList.add(lm.capture?'capture':'legal');
     btn.dataset.r=r;btn.dataset.c=c;
@@ -131,15 +135,18 @@ function render(){
   const turnName=state.turn==='w'?'백':'흑';
   $('#status').textContent=state.over?(state.winner?`${state.winner==='w'?'백':'흑'} 승리 — ${state.reason}`:`무승부 — ${state.reason}`):`${turnName} 차례${inCheck(state,state.turn)?' · 체크!':''}${thinking?' · 엔진 생각 중…':''}`;
   const remain=Math.max(0,12-state.full+(state.turn==='w'?1:0));
-  $('#countdown').textContent=state.dropped?'열림 · 6×6':'라운드 남음';
-  const cn=document.querySelector('#countdownNumber'); if(cn){cn.textContent=state.dropped?'6×6':remain; cn.classList.toggle('danger',!state.dropped&&remain<=3);}
+  $('#countdown').textContent=state.variant!=='trapdoor'?'변종 모드':state.dropped?'열림 · 6×6':'라운드 남음';
+  const cn=document.querySelector('#countdownNumber'); if(cn){cn.textContent=state.variant!=='trapdoor'?'∞':state.dropped?'6×6':remain; cn.classList.toggle('danger',!state.dropped&&remain<=3);}
+  const cap=document.querySelector('#captured'); if(cap){const fmt=a=>a&&a.length?a.map(x=>PIECES[x.type]).join(' '):'없음'; cap.innerHTML=`<div>잡힌 기물: ${fmt(state.captured)}</div>`+(state.fallenPieces&&state.fallenPieces.length?`<div>추락 기물: ${fmt(state.fallenPieces)}</div>`:'');}
+  const st=$('#status'); st.classList.toggle('check',!state.over&&inCheck(state,state.turn)); st.classList.toggle('game-over',!!state.over);
   $('#moves').innerHTML=history.map((h,i)=>i%2===0?`<li>${h.text}${history[i+1]?' '+history[i+1].text:''}</li>`:'').join('');
 }
+function showPromotion(move){const box=document.querySelector('#promotion');if(!box){doMove(move);return;}box.hidden=false;box.innerHTML='<span>승격 기물 선택</span>'+['q','r','b','n'].map(t=>`<button data-promo="${t}" aria-label="${t}">${PIECES[t]}</button>`).join('');box.querySelectorAll('button').forEach(b=>b.onclick=()=>{box.hidden=true;doMove({...move,promotion:b.dataset.promo});});}
 function humanTurn(){return $('#mode').value==='local'||state.turn===$('#side').value;}
 function clickSquare(r,c){
   if(state.over||thinking||animating||!humanTurn())return;
   const dest=legalCache.find(m=>m.to[0]===r&&m.to[1]===c);
-  if(dest){doMove(dest);return;}
+  if(dest){if(dest.promotion){showPromotion(dest);}else doMove(dest);return;}
   const p=state.board[r][c];
   if(p&&p.color===state.turn){selected=[r,c];legalCache=legalMoves(state).filter(m=>m.from[0]===r&&m.from[1]===c);}else{selected=null;legalCache=[];}
   render();
@@ -190,9 +197,9 @@ function maybeEngine(){
   thinking=true;render();
   setTimeout(()=>{const m=engineMove();thinking=false;if(m)doMove(m);else render();},80);
 }
-function newGame(){state=initialState();history=[];selected=null;legalCache=[];thinking=false;flipped=$('#side').value==='b'&&$('#mode').value==='engine';render();maybeEngine();}
+function newGame(){const variant=document.querySelector('#variant')?.value||'trapdoor';state=initialState(variant);const titles={trapdoor:['Trap Door Chess','흑의 12번째 수가 끝나면 바깥 테두리 칸이 떨어집니다. 테두리 위 기물은 추락하고, 킹이 떨어지면 즉시 패배합니다.'],frog:['역개구리 체스','1·2랭크와 7·8랭크를 맞바꾼 배치입니다. 기물이 앞줄, 폰이 뒷줄에서 시작합니다. 캐슬링은 없습니다.'],'no-castling':['No Castling Chess','캐슬링이 금지된 체스입니다. 킹을 직접 걸어서 안전하게 만드세요.']};document.querySelector('h1').textContent=titles[variant][0];document.querySelector('header p').textContent=titles[variant][1];history=[];selected=null;legalCache=[];thinking=false;flipped=$('#side').value==='b'&&$('#mode').value==='engine';render();maybeEngine();}
 if(typeof document!=='undefined'){$('#newGame').onclick=newGame;
-$('#mode').onchange=newGame;$('#side').onchange=newGame;
+$('#mode').onchange=newGame;$('#side').onchange=newGame;const vs=document.querySelector('#variant');if(vs)vs.onchange=newGame;
 $('#flip').onclick=()=>{flipped=!flipped;render();};
 $('#undo').onclick=()=>{if(thinking||!history.length)return;const steps=$('#mode').value==='engine'&&history.length>=2?2:1;let last;for(let i=0;i<steps;i++)last=history.pop();state=last.state;selected=null;legalCache=[];render();};
 const muteBtn=$('#mute');if(muteBtn)muteBtn.onclick=()=>{muted=!muted;muteBtn.textContent=muted?'소리 켜기':'소리 끄기';if(!muted)ensureAudio();};
