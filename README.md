@@ -1,4 +1,11 @@
-# Trap Door Chess
+# chess-variants-lab
+
+▶ 플레이: https://spidychoipro.github.io/chess-variants-lab/
+
+
+모든 체스 변종을 한곳에 모으는 프로젝트입니다. 첫 변종은 Trap Door Chess입니다.
+
+## Trap Door Chess
 
 브라우저에서 바로 플레이하는 Trap Door Chess 변종입니다.
 
@@ -8,7 +15,7 @@
 - 흑의 12번째 수가 끝나면 바깥 테두리 칸(a/h파일, 1/8랭크)이 떨어집니다.
 - 테두리 위 기물은 추락합니다. 킹이 떨어지면 즉시 패배합니다.
 - 이후에는 b2–g7의 6×6 보드에서 계속 둡니다.
-- 폰은 남은 보드의 마지막 랭크에서 퀸으로 자동 승격합니다.
+- 폰은 남은 보드의 마지막 랭크에서 원하는 기물로 승격합니다.
 
 ## 기능
 
