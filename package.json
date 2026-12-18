@@ -1,0 +1,7 @@
+{
+  "name": "chess-variants-lab",
+  "private": true,
+  "scripts": {
+    "test": "node --check app.js && node --test tests/logic.test.js"
+  }
+}
