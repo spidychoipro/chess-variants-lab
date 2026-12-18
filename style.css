@@ -128,3 +128,10 @@ header p{max-width:72ch}
 @media(max-height:820px) and (min-width:701px){header{margin-bottom:10px;padding-bottom:10px}header p{display:none}.board{width:min(100%,calc(100dvh - 165px),660px)}.moves{max-height:120px}}
 @media(max-width:700px){.hint{display:none}.board{width:min(94vw,calc(100dvh - 265px))}}
 @media(prefers-reduced-motion:reduce){.square.opening::after,.debris{animation:none!important}}
+
+/* fix #22: rim squares must keep checker color under plank lines */
+.square.rim.light{background-color:#d9d9d9;background-image:repeating-linear-gradient(0deg,transparent 0 30%,rgba(70,70,70,.35) 30% 34%,transparent 34% 64%,rgba(70,70,70,.35) 64% 68%,transparent 68%),linear-gradient(145deg,#f0f0f0,#cfcfcf)}
+.square.rim.dark{background-color:#5b636b;background-image:repeating-linear-gradient(0deg,transparent 0 30%,rgba(0,0,0,.45) 30% 34%,transparent 34% 64%,rgba(0,0,0,.45) 64% 68%,transparent 68%),linear-gradient(145deg,#6b747d,#454c54)}
+.square.rim{box-shadow:inset 0 0 0 2px rgba(0,0,0,.55)}
+.square.rim .coord{opacity:1;font-weight:700}
+.square.rim.light .coord{color:#333}.square.rim.dark .coord{color:#f2f2f2}
