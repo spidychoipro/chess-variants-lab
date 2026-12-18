@@ -20,12 +20,12 @@
       <div class="trap-icon" aria-hidden="true"><span></span></div>
       <div class="rail-label">TRAP DOOR</div>
       <div class="rail-number" id="countdownNumber">12</div>
-      <div class="countdown" id="countdown">라운드 남음</div>
+      <div class="countdown" id="countdown">흑 12수 뒤 열림</div>
     </aside>
     <div class="board-card">
-      <div id="status" class="status">백 차례</div>
-      <div id="board" class="board" aria-label="Trap Door Chess board"></div>
-      <div class="hint">기물을 선택하면 이동 가능한 칸이 표시됩니다. 마지막 수와 체크 중인 킹이 강조됩니다.</div><div id="promotion" class="promotion" hidden></div>
+      <div id="status" class="status" role="status" aria-live="polite">백 차례</div>
+      <div id="board" class="board" role="grid" aria-label="체스 보드"></div>
+      <div class="hint">클릭·탭·드래그로 이동할 수 있습니다. 키보드 방향키로 칸을 옮기고 Enter로 선택하세요.</div><div id="promotion" class="promotion" hidden></div>
     </div>
 
     <aside class="panel">
@@ -34,6 +34,8 @@
           <option value="trapdoor">Trap Door Chess</option>
           <option value="frog">역개구리 체스</option>
           <option value="no-castling">No Castling</option>
+          <option value="koth">King of the Hill</option>
+          <option value="three-check">3-Check</option>
         </select>
       </label>
       <label>모드
@@ -60,8 +62,9 @@
         <button id="newGame" class="play-btn">▶ 새 게임 시작</button>
         <button id="undo">무르기</button>
         <button id="flip">보드 뒤집기</button>
-        <button id="mute">소리 끄기</button>
+        <button id="mute" aria-pressed="false">소리 끄기</button>
       </div>
+      <label class="volume">소리 크기 <input id="volume" type="range" min="0" max="100" value="80" aria-label="소리 크기"></label>
       <div class="engine-note" id="engineNote">엔진: 내장 JS 엔진 (함정문 규칙 반영)</div>
       <div id="captured" class="captured"></div>
       <h2>기보</h2>
