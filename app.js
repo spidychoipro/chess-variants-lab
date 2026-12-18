@@ -2,7 +2,7 @@
 const PIECES={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
 const VALUES={p:100,n:320,b:330,r:500,q:900,k:20000};
 const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
-let state, history=[], selected=null, legalCache=[], flipped=false, thinking=false, lastMove=null, pendingPromo=null;
+let state, history=[], selected=null, legalCache=[], flipped=false, thinking=false, lastMove=null, pendingPromo=null, muted=false, audioCtx=null;
 
 function initialState(){
   const board=Array.from({length:8},()=>Array(8).fill(null));
@@ -142,9 +142,46 @@ function clickSquare(r,c){
   render();
 }
 function showPromo(color){const box=$('#promo'),choices=$('#promoChoices');choices.innerHTML='';['q','r','b','n'].forEach(t=>{const b=document.createElement('button');b.textContent=PIECES[t];b.className=color==='w'?'white-piece':'black-piece';b.onclick=()=>{box.classList.add('hidden');doMove({...pendingPromo,promotion:t});pendingPromo=null;};choices.appendChild(b);});box.classList.remove('hidden');}
-function doMove(m){lastMove=m;
+
+function playTrapdoorSound(){
+  if(muted||typeof window==='undefined')return;
+  try{
+    audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+    const ctx=audioCtx, now=ctx.currentTime;
+    if(ctx.state==='suspended')ctx.resume();
+    // falling scream: sawtooth pitch drop with vibrato + bandpass, like "으아아악"
+    const osc=ctx.createOscillator(), gain=ctx.createGain(), filter=ctx.createBiquadFilter();
+    osc.type='sawtooth';
+    osc.frequency.setValueAtTime(1150,now);
+    osc.frequency.exponentialRampToValueAtTime(720,now+0.18);
+    osc.frequency.exponentialRampToValueAtTime(180,now+0.95);
+    const vib=ctx.createOscillator(), vibGain=ctx.createGain();
+    vib.frequency.value=28; vibGain.gain.value=45; vib.connect(vibGain); vibGain.connect(osc.frequency);
+    filter.type='bandpass'; filter.frequency.setValueAtTime(1400,now);
+    filter.frequency.exponentialRampToValueAtTime(500,now+0.95); filter.Q.value=2.2;
+    gain.gain.setValueAtTime(0.0001,now);
+    gain.gain.exponentialRampToValueAtTime(0.22,now+0.07);
+    gain.gain.setValueAtTime(0.22,now+0.55);
+    gain.gain.exponentialRampToValueAtTime(0.0001,now+1.0);
+    osc.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+    osc.start(now); vib.start(now); osc.stop(now+1.02); vib.stop(now+1.02);
+    // thud at landing
+    const t0=now+0.92, len=ctx.sampleRate*0.35, buf=ctx.createBuffer(1,len,ctx.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2.4);
+    const noise=ctx.createBufferSource(); noise.buffer=buf;
+    const low=ctx.createBiquadFilter(); low.type='lowpass'; low.frequency.value=220;
+    const ng=ctx.createGain(); ng.gain.setValueAtTime(0.9,t0); ng.gain.exponentialRampToValueAtTime(0.001,t0+0.35);
+    noise.connect(low); low.connect(ng); ng.connect(ctx.destination); noise.start(t0);
+    const boom=ctx.createOscillator(), bg=ctx.createGain();
+    boom.type='sine'; boom.frequency.setValueAtTime(110,t0); boom.frequency.exponentialRampToValueAtTime(42,t0+0.32);
+    bg.gain.setValueAtTime(0.55,t0); bg.gain.exponentialRampToValueAtTime(0.001,t0+0.34);
+    boom.connect(bg); bg.connect(ctx.destination); boom.start(t0); boom.stop(t0+0.36);
+  }catch(e){}
+}
+
+function doMove(m){lastMove=m; const wasDropped=state.dropped;
   history.push({state:clone(state),text:moveText(m)});
-  state=applyMove(state,m);selected=null;legalCache=[];render();maybeEngine();
+  state=applyMove(state,m);selected=null;legalCache=[];if(!wasDropped&&state.dropped)playTrapdoorSound();render();maybeEngine();
 }
 function maybeEngine(){
   if(state.over||$('#mode').value!=='engine'||state.turn===$('#side').value)return;
@@ -154,6 +191,7 @@ function maybeEngine(){
 function newGame(){state=initialState();history=[];selected=null;legalCache=[];thinking=false;lastMove=null;pendingPromo=null;flipped=$('#side').value==='b'&&$('#mode').value==='engine';render();maybeEngine();}
 if(typeof document!=='undefined'){$('#newGame').onclick=newGame;
 $('#mode').onchange=newGame;$('#side').onchange=newGame;
+const muteBtn=$('#mute'); if(muteBtn)muteBtn.onclick=()=>{muted=!muted;muteBtn.textContent=muted?'🔇 소리 끔':'🔊 소리 켬';};
 $('#flip').onclick=()=>{flipped=!flipped;render();};
 $('#undo').onclick=()=>{if(thinking||!history.length)return;const steps=$('#mode').value==='engine'&&history.length>=2?2:1;let last;for(let i=0;i<steps;i++)last=history.pop();state=last.state;selected=null;legalCache=[];lastMove=null;render();};
 newGame();}
