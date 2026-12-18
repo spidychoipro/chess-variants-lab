@@ -91,3 +91,19 @@ h1{color:#f2f2f2}header p{color:#9aa0a3}
 .promotion{display:flex;gap:8px;align-items:center;justify-content:center;margin-top:12px;font-weight:700}
 .promotion button{font-size:34px;width:54px;height:54px;border:1px solid #3a4048;background:#20242a;color:#fff;border-radius:6px;cursor:pointer}
 .promotion button:hover{background:#2e5e3a}
+
+/* remaining-issues polish */
+.board{touch-action:none}
+.square:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ffd166;outline-offset:2px;z-index:3}
+.drag-ghost{position:fixed;transform:translate(-50%,-50%);font-size:52px;pointer-events:none;z-index:50;filter:drop-shadow(0 8px 10px rgba(0,0,0,.7))}
+.volume{display:flex;align-items:center;gap:10px}
+.volume input{flex:1}
+.legal::after{box-shadow:0 0 0 2px rgba(255,255,255,.55)}
+.selected{outline:4px dashed #ffd166;outline-offset:-6px}
+.square.opening{transform-origin:top center}
+.piece.falling{filter:blur(.4px) drop-shadow(0 10px 8px rgba(0,0,0,.8))}
+.piece.king-falling{animation-duration:1.35s;text-shadow:0 0 18px rgba(255,80,60,.9)}
+.hole{background:radial-gradient(circle at 50% 35%,#1a1d20 0,#000 62%)}
+@media(max-height:760px) and (min-width:701px){header{margin-bottom:10px;padding-bottom:10px}header p{display:none}.board{width:min(100%,calc(100dvh - 150px),660px)}.moves{max-height:110px}}
+@media(max-width:700px){.board{width:min(94vw,calc(100dvh - 300px))}.panel{max-height:none}}
+@media(prefers-reduced-motion:reduce){.board.shake,.piece.falling,.square.opening,.rail-number.danger,.in-check{animation:none!important}}
