@@ -107,3 +107,24 @@ h1{color:#f2f2f2}header p{color:#9aa0a3}
 @media(max-height:760px) and (min-width:701px){header{margin-bottom:10px;padding-bottom:10px}header p{display:none}.board{width:min(100%,calc(100dvh - 150px),660px)}.moves{max-height:110px}}
 @media(max-width:700px){.board{width:min(94vw,calc(100dvh - 300px))}.panel{max-height:none}}
 @media(prefers-reduced-motion:reduce){.board.shake,.piece.falling,.square.opening,.rail-number.danger,.in-check{animation:none!important}}
+
+/* --- final polish: issues #1 #3 #20 --- */
+:root{--ink:#ece9e2;--muted:#9aa0a3;--line:#2b3036;--panel:#15181b;--accent:#7ac74f;--gold:#ffd166}
+body{font-family:"Pretendard","Noto Sans KR",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.01em}
+h1{font-size:clamp(24px,3vw,34px);text-transform:uppercase;letter-spacing:.02em}
+header p{max-width:72ch}
+.board-card,.panel,.rail{border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.panel{gap:2px}.panel h2{border-top:1px solid var(--line);padding-top:14px;text-transform:uppercase;letter-spacing:.08em;font-size:12px;color:var(--muted)}
+.buttons button{min-height:40px}.buttons button:hover{filter:brightness(1.12)}
+.status{font-size:18px}
+.coord{position:absolute;left:4px;bottom:2px;font-size:10px;font-weight:700;opacity:.55;pointer-events:none;z-index:2}
+.dark .coord{color:#ececec}.light .coord{color:#2f3439}
+/* trapdoor hinge + debris (#3) */
+.square.rim{perspective:300px}
+.square.opening::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.15),rgba(0,0,0,.85));transform-origin:top center;animation:hinge 1.1s ease-in forwards;z-index:1;pointer-events:none}
+@keyframes hinge{0%{transform:rotateX(0);opacity:.25}45%{transform:rotateX(58deg);opacity:.75}100%{transform:rotateX(88deg);opacity:1;background:#000}}
+.debris{position:absolute;left:50%;top:55%;width:5px;height:5px;background:#8a8f94;border-radius:1px;pointer-events:none;z-index:4;animation:debris .9s ease-in forwards}
+@keyframes debris{to{transform:translate(var(--dx),70px) rotate(240deg);opacity:0}}
+@media(max-height:820px) and (min-width:701px){header{margin-bottom:10px;padding-bottom:10px}header p{display:none}.board{width:min(100%,calc(100dvh - 165px),660px)}.moves{max-height:120px}}
+@media(max-width:700px){.hint{display:none}.board{width:min(94vw,calc(100dvh - 265px))}}
+@media(prefers-reduced-motion:reduce){.square.opening::after,.debris{animation:none!important}}
