@@ -2,7 +2,7 @@
 const PIECES={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
 const VALUES={p:100,n:320,b:330,r:500,q:900,k:20000};
 const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
-let state, history=[], selected=null, legalCache=[], flipped=false, thinking=false;
+let state, history=[], selected=null, legalCache=[], flipped=false, thinking=false, animating=false, muted=false, audioCtx=null;
 
 function initialState(){
   const board=Array.from({length:8},()=>Array(8).fill(null));
@@ -123,27 +123,52 @@ function render(){
     btn.className='square '+(((r+c)%2)?'dark':'light')+(isRim(r,c)&&!state.dropped?' rim':'')+(state.dropped&&isRim(r,c)?' fallen':'');
     if(selected&&selected[0]===r&&selected[1]===c)btn.classList.add('selected');
     const lm=legalCache.find(m=>m.to[0]===r&&m.to[1]===c); if(lm)btn.classList.add(lm.capture?'capture':'legal');
-    btn.textContent=state.dropped&&isRim(r,c)?'✕':p?PIECES[p.type]:'';
-    if(p)btn.classList.add(p.color==='w'?'white-piece':'black-piece');
+    btn.dataset.r=r;btn.dataset.c=c;
+    if(state.dropped&&isRim(r,c)&&!animating)btn.innerHTML='<span class="hole"></span>';
+    else if(p){const sp=document.createElement('span');sp.className='piece '+(p.color==='w'?'white-piece':'black-piece');sp.textContent=PIECES[p.type];btn.appendChild(sp);}
     btn.title=sqName(r,c); btn.onclick=()=>clickSquare(r,c); board.appendChild(btn);
   }
   const turnName=state.turn==='w'?'백':'흑';
   $('#status').textContent=state.over?(state.winner?`${state.winner==='w'?'백':'흑'} 승리 — ${state.reason}`:`무승부 — ${state.reason}`):`${turnName} 차례${inCheck(state,state.turn)?' · 체크!':''}${thinking?' · 엔진 생각 중…':''}`;
-  $('#countdown').textContent=state.dropped?'🕳️ 함정문 열림 · 6×6 보드':`함정문까지 ${Math.max(0,12-state.full+ (state.turn==='w'?1:0))}라운드`;
+  $('#countdown').textContent=state.dropped?'함정문 열림 · 6×6 보드':`함정문까지 ${Math.max(0,12-state.full+ (state.turn==='w'?1:0))}라운드`;
   $('#moves').innerHTML=history.map((h,i)=>i%2===0?`<li>${h.text}${history[i+1]?' '+history[i+1].text:''}</li>`:'').join('');
 }
 function humanTurn(){return $('#mode').value==='local'||state.turn===$('#side').value;}
 function clickSquare(r,c){
-  if(state.over||thinking||!humanTurn())return;
+  if(state.over||thinking||animating||!humanTurn())return;
   const dest=legalCache.find(m=>m.to[0]===r&&m.to[1]===c);
   if(dest){doMove(dest);return;}
   const p=state.board[r][c];
   if(p&&p.color===state.turn){selected=[r,c];legalCache=legalMoves(state).filter(m=>m.from[0]===r&&m.from[1]===c);}else{selected=null;legalCache=[];}
   render();
 }
-function doMove(m){
+
+function ensureAudio(){if(muted||typeof window==='undefined')return null;try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume();return audioCtx;}catch(e){return null;}}
+function playTrapdoorSound(){const ctx=ensureAudio();if(!ctx)return;const t0=ctx.currentTime;
+  // creak: low sawtooth wobble
+  const creak=ctx.createOscillator(),cg=ctx.createGain();creak.type='sawtooth';creak.frequency.setValueAtTime(90,t0);creak.frequency.linearRampToValueAtTime(55,t0+.45);cg.gain.setValueAtTime(.0001,t0);cg.gain.exponentialRampToValueAtTime(.12,t0+.08);cg.gain.exponentialRampToValueAtTime(.0001,t0+.5);creak.connect(cg).connect(ctx.destination);creak.start(t0);creak.stop(t0+.55);
+  // falling scream 으악: pitch drop with vibrato
+  const sc=ctx.createOscillator(),sg=ctx.createGain(),bp=ctx.createBiquadFilter(),vib=ctx.createOscillator(),vg=ctx.createGain();
+  sc.type='sawtooth';sc.frequency.setValueAtTime(880,t0+.25);sc.frequency.exponentialRampToValueAtTime(140,t0+1.15);
+  vib.frequency.value=28;vg.gain.value=45;vib.connect(vg).connect(sc.frequency);
+  bp.type='bandpass';bp.frequency.value=1100;bp.Q.value=2;
+  sg.gain.setValueAtTime(.0001,t0+.25);sg.gain.exponentialRampToValueAtTime(.18,t0+.35);sg.gain.exponentialRampToValueAtTime(.0001,t0+1.2);
+  sc.connect(bp).connect(sg).connect(ctx.destination);sc.start(t0+.25);vib.start(t0+.25);sc.stop(t0+1.25);vib.stop(t0+1.25);
+  // thud
+  const th=ctx.createOscillator(),tg=ctx.createGain();th.type='sine';th.frequency.setValueAtTime(90,t0+1.05);th.frequency.exponentialRampToValueAtTime(38,t0+1.45);tg.gain.setValueAtTime(.35,t0+1.05);tg.gain.exponentialRampToValueAtTime(.0001,t0+1.55);th.connect(tg).connect(ctx.destination);th.start(t0+1.05);th.stop(t0+1.6);
+}
+function animateTrapdoor(preview,after){
+  animating=true;state=preview;render();
+  const board=$('#board');board.classList.add('shake');
+  board.querySelectorAll('.square').forEach((el,i)=>{const r=+el.dataset.r,c=+el.dataset.c;if(isRim(r,c)){el.classList.add('opening');el.style.animationDelay=((r+c)%5)*70+'ms';const piece=el.querySelector('.piece');if(piece){piece.classList.add('falling');piece.style.animationDelay=((r*3+c)%7)*80+'ms';}}});
+  playTrapdoorSound();
+  setTimeout(()=>{animating=false;state=after;render();maybeEngine();},1650);
+}
+function doMove(m){ensureAudio();
   history.push({state:clone(state),text:moveText(m)});
-  state=applyMove(state,m);selected=null;legalCache=[];render();maybeEngine();
+  const before=state, after=applyMove(state,m);selected=null;legalCache=[];
+  if(!before.dropped&&after.dropped){const previewState=clone(before);previewState.full=11;const preview=applyMove(previewState,m,true);preview.dropped=false;animateTrapdoor(preview,after);return;}
+  state=after;render();maybeEngine();
 }
 function maybeEngine(){
   if(state.over||$('#mode').value!=='engine'||state.turn===$('#side').value)return;
@@ -155,5 +180,7 @@ if(typeof document!=='undefined'){$('#newGame').onclick=newGame;
 $('#mode').onchange=newGame;$('#side').onchange=newGame;
 $('#flip').onclick=()=>{flipped=!flipped;render();};
 $('#undo').onclick=()=>{if(thinking||!history.length)return;const steps=$('#mode').value==='engine'&&history.length>=2?2:1;let last;for(let i=0;i<steps;i++)last=history.pop();state=last.state;selected=null;legalCache=[];render();};
+const muteBtn=$('#mute');if(muteBtn)muteBtn.onclick=()=>{muted=!muted;muteBtn.textContent=muted?'소리 켜기':'소리 끄기';if(!muted)ensureAudio();};
+document.addEventListener('pointerdown',ensureAudio,{once:true});
 newGame();}
-if(typeof module!=='undefined')module.exports={initialState,legalMoves,applyMove,dropTrapdoor,isRim};
+if(typeof module!=='undefined')module.exports={initialState,legalMoves,applyMove,dropTrapdoor,isRim,playTrapdoorSound};
