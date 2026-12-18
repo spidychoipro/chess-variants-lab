@@ -2,14 +2,14 @@
 const PIECES={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
 const VALUES={p:100,n:320,b:330,r:500,q:900,k:20000};
 const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
-let state, history=[], selected=null, legalCache=[], flipped=false, thinking=false, animating=false, muted=false, audioCtx=null;
+let state, history=[], selected=null, legalCache=[], flipped=false, thinking=false, animating=false, muted=false, audioCtx=null, masterGainNode=null, volume=.8, engineToken=0, lastEngineMs=null, suppressClick=false;
 
 function initialState(variant='trapdoor'){
   const board=Array.from({length:8},()=>Array(8).fill(null));
   const fen=variant==='frog'?'pppppppp/rnbqkbnr/8/8/8/8/RNBQKBNR/PPPPPPPP':START;
   fen.split('/').forEach((row,r)=>{let c=0;for(const ch of row){if(/\d/.test(ch))c+=+ch;else{board[r][c++]={type:ch.toLowerCase(),color:ch===ch.toUpperCase()?'w':'b'};}}});
-  const noCastle=variant!=='trapdoor';
-  return {board,turn:'w',variant,castling:{wK:!noCastle,wQ:!noCastle,bK:!noCastle,bQ:!noCastle},ep:null,half:0,full:1,dropped:false,over:false,winner:null,reason:'',lastMove:null,captured:[],fallenPieces:[],positionCounts:{}};
+  const noCastle=!['trapdoor','koth','three-check'].includes(variant);
+  return {board,turn:'w',variant,castling:{wK:!noCastle,wQ:!noCastle,bK:!noCastle,bQ:!noCastle},ep:null,half:0,full:1,dropped:false,over:false,winner:null,reason:'',lastMove:null,captured:[],fallenPieces:[],positionCounts:{},checks:{w:0,b:0}};
 }
 const inside=(r,c)=>r>=0&&r<8&&c>=0&&c<8;
 const isRim=(r,c)=>r===0||r===7||c===0||c===7;
@@ -67,6 +67,8 @@ function applyMove(s,m,skipEnd=false){
   if(wasBlack)n.full++;
   n.turn=opp(p.color);
   if(wasBlack&&s.full===12&&!n.dropped&&n.variant==='trapdoor')dropTrapdoor(n);
+  if(!n.over&&n.variant==='koth'&&p.type==='k'&&[3,4].includes(tr)&&[3,4].includes(tc)){n.over=true;n.winner=p.color;n.reason='킹이 중앙 언덕에 도착했습니다';}
+  if(!n.over&&n.variant==='three-check'&&inCheck(n,opp(p.color))){n.checks=n.checks||{w:0,b:0};n.checks[p.color]++;if(n.checks[p.color]>=3){n.over=true;n.winner=p.color;n.reason='체크 3회 달성';}}
   if(!skipEnd)updateGameEnd(n);
   return n;
 }
@@ -99,23 +101,33 @@ function evaluate(s){
   if(s.over)return s.winner==='w'?100000:s.winner==='b'?-100000:0;
   let score=0; const movesUntilDrop=s.dropped?99:Math.max(0,12-s.full);
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){const p=s.board[r][c];if(!p)continue;let v=VALUES[p.type];
-    const center=3.5-Math.abs(3.5-r)-Math.abs(3.5-c); v+=center*4;
+    const center=3.5-Math.abs(3.5-r)-Math.abs(3.5-c); v+=center*(p.type==='n'||p.type==='b'?7:4);
+    if(p.type==='p')v+=(p.color==='w'?6-r:r-1)*7;
+    if(p.type==='k'&&(s.full||1)<=12)v+=((c===2||c===6)?18:0);
     if(s.variant==='trapdoor'&&!s.dropped&&isRim(r,c))v-=movesUntilDrop<=2?VALUES[p.type]*0.85:movesUntilDrop<=5?VALUES[p.type]*0.35:20;
     score+=p.color==='w'?v:-v;}
   return score;
 }
-function search(s,depth,alpha,beta){
+function search(s,depth,alpha,beta,ctx){
+  if(ctx&&(++ctx.nodes&1023)===0&&Date.now()>ctx.deadline)throw new Error('timeout');
   if(depth===0||s.over)return evaluate(s);
-  const moves=legalMoves(s).sort((a,b)=>(VALUES[b.capture]||0)-(VALUES[a.capture]||0));
+  const moves=legalMoves(s).sort((a,b)=>((VALUES[b.capture]||0)+(b.promotion?800:0))-((VALUES[a.capture]||0)+(a.promotion?800:0)));
   if(!moves.length)return evaluate(s);
-  if(s.turn==='w'){let best=-Infinity;for(const m of moves){best=Math.max(best,search(applyMove(s,m),depth-1,alpha,beta));alpha=Math.max(alpha,best);if(beta<=alpha)break;}return best;}
-  let best=Infinity;for(const m of moves){best=Math.min(best,search(applyMove(s,m),depth-1,alpha,beta));beta=Math.min(beta,best);if(beta<=alpha)break;}return best;
+  if(s.turn==='w'){let best=-Infinity;for(const m of moves){best=Math.max(best,search(applyMove(s,m),depth-1,alpha,beta,ctx));alpha=Math.max(alpha,best);if(beta<=alpha)break;}return best;}
+  let best=Infinity;for(const m of moves){best=Math.min(best,search(applyMove(s,m),depth-1,alpha,beta,ctx));beta=Math.min(beta,best);if(beta<=alpha)break;}return best;
 }
 function engineMove(){
-  const level=document.querySelector('#level').value;
-  const cfg={easy:{depth:1,blunder:.45,pool:8},medium:{depth:2,blunder:.15,pool:4},hard:{depth:3,blunder:.03,pool:2},master:{depth:3,blunder:0,pool:1}}[level];
+  const level=typeof document==='undefined'?'medium':document.querySelector('#level').value;
+  const cfg={easy:{depth:1,blunder:.5,pool:10,ms:120,noise:90},medium:{depth:2,blunder:.18,pool:5,ms:350,noise:35},hard:{depth:3,blunder:.04,pool:2,ms:900,noise:10},master:{depth:4,blunder:0,pool:1,ms:1800,noise:2}}[level];
   const moves=legalMoves(state); if(!moves.length)return null;
-  const scored=moves.map(m=>({m,score:search(applyMove(state,m),cfg.depth-1,-Infinity,Infinity)+(Math.random()*8-4)}));
+  const started=Date.now(); let scored=moves.map(m=>({m,score:evaluate(applyMove(state,m))}));
+  for(let depth=1;depth<=cfg.depth;depth++){
+    const ctx={nodes:0,deadline:started+cfg.ms};
+    try{scored=moves.map(m=>({m,score:search(applyMove(state,m),depth-1,-Infinity,Infinity,ctx)+(Math.random()*cfg.noise-cfg.noise/2)}));}
+    catch(e){break;}
+    if(Date.now()-started>=cfg.ms)break;
+  }
+  lastEngineMs=Date.now()-started;
   scored.sort((a,b)=>state.turn==='w'?b.score-a.score:a.score-b.score);
   if(Math.random()<cfg.blunder)return scored[Math.floor(Math.random()*Math.min(cfg.pool,scored.length))].m;
   return scored[0].m;
@@ -136,18 +148,35 @@ function render(){
     btn.dataset.r=r;btn.dataset.c=c;
     if(state.dropped&&isRim(r,c)&&!animating)btn.innerHTML='<span class="hole"></span>';
     else if(p){const sp=document.createElement('span');sp.className='piece '+(p.color==='w'?'white-piece':'black-piece');sp.textContent=PIECES[p.type];btn.appendChild(sp);}
-    btn.title=sqName(r,c);btn.setAttribute('aria-label',sqName(r,c)+(p?` ${(p.color==='w'?'백':'흑')} ${p.type}`:' 빈 칸')); btn.onclick=()=>clickSquare(r,c); board.appendChild(btn);
+    btn.title=sqName(r,c);btn.setAttribute('role','gridcell');btn.tabIndex=(selected?selected[0]===r&&selected[1]===c:r===6&&c===4)?0:-1;
+    btn.setAttribute('aria-label',sqName(r,c)+(p?` ${(p.color==='w'?'백':'흑')} ${{k:'킹',q:'퀸',r:'룩',b:'비숍',n:'나이트',p:'폰'}[p.type]}`:' 빈 칸')+(lm?' 이동 가능':''));
+    btn.onclick=()=>{if(suppressClick){suppressClick=false;return;}clickSquare(r,c);};
+    btn.onkeydown=e=>{const d={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]}[e.key];if(!d)return;e.preventDefault();const nr=Math.min(7,Math.max(0,r+(flipped?-d[0]:d[0]))),nc=Math.min(7,Math.max(0,c+(flipped?-d[1]:d[1])));document.querySelector(`.square[data-r="${nr}"][data-c="${nc}"]`)?.focus();};
+    btn.onpointerdown=e=>startDrag(e,r,c);
+    board.appendChild(btn);
   }
   const turnName=state.turn==='w'?'백':'흑';
   $('#status').textContent=state.over?(state.winner?`${state.winner==='w'?'백':'흑'} 승리 — ${state.reason}`:`무승부 — ${state.reason}`):`${turnName} 차례${inCheck(state,state.turn)?' · 체크!':''}${thinking?' · 엔진 생각 중…':''}`;
-  const remain=Math.max(0,12-state.full+(state.turn==='w'?1:0));
-  $('#countdown').textContent=state.variant!=='trapdoor'?'변종 모드':state.dropped?'열림 · 6×6':'라운드 남음';
-  const cn=document.querySelector('#countdownNumber'); if(cn){cn.textContent=state.variant!=='trapdoor'?'∞':state.dropped?'6×6':remain; cn.classList.toggle('danger',!state.dropped&&remain<=3);}
+  const remain=Math.max(0,13-state.full);
+  $('#countdown').textContent=state.variant==='three-check'?`체크 백 ${state.checks?.w||0} · 흑 ${state.checks?.b||0} / 3`:state.variant!=='trapdoor'?'변종 모드':state.dropped?'열림 · 6×6':remain===1?'이번 흑 수 뒤 열림!':'흑 12수 뒤 열림';
+  const cn=document.querySelector('#countdownNumber'); if(cn){cn.textContent=state.variant==='three-check'?'3✓':state.variant!=='trapdoor'?'∞':state.dropped?'6×6':remain; cn.classList.toggle('danger',!state.dropped&&remain<=3);}
   const cap=document.querySelector('#captured'); if(cap){const fmt=a=>a&&a.length?a.map(x=>PIECES[x.type]).join(' '):'없음'; cap.innerHTML=`<div>잡힌 기물: ${fmt(state.captured)}</div>`+(state.fallenPieces&&state.fallenPieces.length?`<div>추락 기물: ${fmt(state.fallenPieces)}</div>`:'');}
   const st=$('#status'); st.classList.toggle('check',!state.over&&inCheck(state,state.turn)); st.classList.toggle('game-over',!!state.over);
   $('#moves').innerHTML=history.map((h,i)=>i%2===0?`<li>${h.text}${history[i+1]?' '+history[i+1].text:''}</li>`:'').join('');
 }
 function showPromotion(move){const box=document.querySelector('#promotion');if(!box){doMove(move);return;}box.hidden=false;box.innerHTML='<span>승격 기물 선택</span>'+['q','r','b','n'].map(t=>`<button data-promo="${t}" aria-label="${t}">${PIECES[t]}</button>`).join('');box.querySelectorAll('button').forEach(b=>b.onclick=()=>{box.hidden=true;doMove({...move,promotion:b.dataset.promo});});}
+function startDrag(e,r,c){
+  if(state.over||thinking||animating||!humanTurn())return;
+  const p=state.board[r][c]; if(!p||p.color!==state.turn)return;
+  selected=[r,c];legalCache=legalMoves(state).filter(m=>m.from[0]===r&&m.from[1]===c);render();
+  const ghost=document.createElement('div');ghost.className='drag-ghost '+(p.color==='w'?'white-piece':'black-piece');ghost.textContent=PIECES[p.type];document.body.appendChild(ghost);
+  const move=ev=>{ghost.style.left=ev.clientX+'px';ghost.style.top=ev.clientY+'px';};
+  move(e);
+  const up=ev=>{document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);ghost.remove();
+    const el=document.elementFromPoint(ev.clientX,ev.clientY)?.closest?.('.square');
+    if(el&&( +el.dataset.r!==r||+el.dataset.c!==c)){suppressClick=true;clickSquare(+el.dataset.r,+el.dataset.c);}};
+  document.addEventListener('pointermove',move);document.addEventListener('pointerup',up);
+}
 function humanTurn(){return $('#mode').value==='local'||state.turn===$('#side').value;}
 function clickSquare(r,c){
   if(state.over||thinking||animating||!humanTurn())return;
@@ -158,23 +187,23 @@ function clickSquare(r,c){
   render();
 }
 
-function ensureAudio(){if(muted||typeof window==='undefined')return null;try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume();return audioCtx;}catch(e){return null;}}
+function ensureAudio(){if(muted||typeof window==='undefined')return null;try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();if(!masterGainNode){masterGainNode=audioCtx.createGain();masterGainNode.gain.value=volume;masterGainNode.connect(audioCtx.destination);}if(audioCtx.state==='suspended')audioCtx.resume();return audioCtx;}catch(e){return null;}}
 function playTrapdoorSound(){const ctx=ensureAudio();if(!ctx)return;const t0=ctx.currentTime;
   // creak: low sawtooth wobble
-  const creak=ctx.createOscillator(),cg=ctx.createGain();creak.type='sawtooth';creak.frequency.setValueAtTime(90,t0);creak.frequency.linearRampToValueAtTime(55,t0+.45);cg.gain.setValueAtTime(.0001,t0);cg.gain.exponentialRampToValueAtTime(.12,t0+.08);cg.gain.exponentialRampToValueAtTime(.0001,t0+.5);creak.connect(cg).connect(ctx.destination);creak.start(t0);creak.stop(t0+.55);
+  const creak=ctx.createOscillator(),cg=ctx.createGain();creak.type='sawtooth';creak.frequency.setValueAtTime(90,t0);creak.frequency.linearRampToValueAtTime(55,t0+.45);cg.gain.setValueAtTime(.0001,t0);cg.gain.exponentialRampToValueAtTime(.12,t0+.08);cg.gain.exponentialRampToValueAtTime(.0001,t0+.5);creak.connect(cg).connect(masterGainNode||ctx.destination);creak.start(t0);creak.stop(t0+.55);
   // falling scream 으악: pitch drop with vibrato
   const sc=ctx.createOscillator(),sg=ctx.createGain(),bp=ctx.createBiquadFilter(),vib=ctx.createOscillator(),vg=ctx.createGain();
   sc.type='sawtooth';sc.frequency.setValueAtTime(880,t0+.25);sc.frequency.exponentialRampToValueAtTime(140,t0+1.15);
   vib.frequency.value=28;vg.gain.value=45;vib.connect(vg).connect(sc.frequency);
   bp.type='bandpass';bp.frequency.value=1100;bp.Q.value=2;
   sg.gain.setValueAtTime(.0001,t0+.25);sg.gain.exponentialRampToValueAtTime(.18,t0+.35);sg.gain.exponentialRampToValueAtTime(.0001,t0+1.2);
-  sc.connect(bp).connect(sg).connect(ctx.destination);sc.start(t0+.25);vib.start(t0+.25);sc.stop(t0+1.25);vib.stop(t0+1.25);
+  sc.connect(bp).connect(sg).connect(masterGainNode||ctx.destination);sc.start(t0+.25);vib.start(t0+.25);sc.stop(t0+1.25);vib.stop(t0+1.25);
   // thud
-  const th=ctx.createOscillator(),tg=ctx.createGain();th.type='sine';th.frequency.setValueAtTime(90,t0+1.05);th.frequency.exponentialRampToValueAtTime(38,t0+1.45);tg.gain.setValueAtTime(.35,t0+1.05);tg.gain.exponentialRampToValueAtTime(.0001,t0+1.55);th.connect(tg).connect(ctx.destination);th.start(t0+1.05);th.stop(t0+1.6);
+  const th=ctx.createOscillator(),tg=ctx.createGain();th.type='sine';th.frequency.setValueAtTime(90,t0+1.05);th.frequency.exponentialRampToValueAtTime(38,t0+1.45);tg.gain.setValueAtTime(.35,t0+1.05);tg.gain.exponentialRampToValueAtTime(.0001,t0+1.55);th.connect(tg).connect(masterGainNode||ctx.destination);th.start(t0+1.05);th.stop(t0+1.6);
 }
 
-function tone(freq,dur,type='sine',gain=.12,delay=0,slideTo=null){const ctx=ensureAudio();if(!ctx)return;const t0=ctx.currentTime+delay;const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.setValueAtTime(freq,t0);if(slideTo)o.frequency.exponentialRampToValueAtTime(slideTo,t0+dur);g.gain.setValueAtTime(.0001,t0);g.gain.exponentialRampToValueAtTime(gain,t0+.012);g.gain.exponentialRampToValueAtTime(.0001,t0+dur);o.connect(g).connect(ctx.destination);o.start(t0);o.stop(t0+dur+.05);}
-function thock(gain=.16,delay=0){const ctx=ensureAudio();if(!ctx)return;const t0=ctx.currentTime+delay;const len=ctx.sampleRate*.07;const buf=ctx.createBuffer(1,len,ctx.sampleRate);const d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2);const src=ctx.createBufferSource();src.buffer=buf;const f=ctx.createBiquadFilter();f.type='lowpass';f.frequency.value=900;const g=ctx.createGain();g.gain.setValueAtTime(gain,t0);g.gain.exponentialRampToValueAtTime(.0001,t0+.09);src.connect(f).connect(g).connect(ctx.destination);src.start(t0);tone(180,.09,'sine',gain*.7,delay,90);}
+function tone(freq,dur,type='sine',gain=.12,delay=0,slideTo=null){const ctx=ensureAudio();if(!ctx)return;const t0=ctx.currentTime+delay;const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.setValueAtTime(freq,t0);if(slideTo)o.frequency.exponentialRampToValueAtTime(slideTo,t0+dur);g.gain.setValueAtTime(.0001,t0);g.gain.exponentialRampToValueAtTime(gain,t0+.012);g.gain.exponentialRampToValueAtTime(.0001,t0+dur);o.connect(g).connect(masterGainNode||ctx.destination);o.start(t0);o.stop(t0+dur+.05);}
+function thock(gain=.16,delay=0){const ctx=ensureAudio();if(!ctx)return;const t0=ctx.currentTime+delay;const len=ctx.sampleRate*.07;const buf=ctx.createBuffer(1,len,ctx.sampleRate);const d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2);const src=ctx.createBufferSource();src.buffer=buf;const f=ctx.createBiquadFilter();f.type='lowpass';f.frequency.value=900;const g=ctx.createGain();g.gain.setValueAtTime(gain,t0);g.gain.exponentialRampToValueAtTime(.0001,t0+.09);src.connect(f).connect(g).connect(masterGainNode||ctx.destination);src.start(t0);tone(180,.09,'sine',gain*.7,delay,90);}
 function playMoveSound(m,after){
   if(after.over&&after.winner){thock(.2);tone(523,.18,'triangle',.12,.08);tone(784,.28,'triangle',.12,.2);return;}
   if(after.over){thock(.14);tone(330,.25,'triangle',.09,.08);return;}
@@ -187,7 +216,7 @@ function playMoveSound(m,after){
 function animateTrapdoor(preview,after){
   animating=true;state=preview;render();
   const board=$('#board');board.classList.add('shake');
-  board.querySelectorAll('.square').forEach((el,i)=>{const r=+el.dataset.r,c=+el.dataset.c;if(isRim(r,c)){el.classList.add('opening');el.style.animationDelay=((r+c)%5)*70+'ms';const piece=el.querySelector('.piece');if(piece){piece.classList.add('falling');piece.style.animationDelay=((r*3+c)%7)*80+'ms';}}});
+  board.querySelectorAll('.square').forEach((el,i)=>{const r=+el.dataset.r,c=+el.dataset.c;if(isRim(r,c)){el.classList.add('opening');el.style.animationDelay=((r+c)%5)*70+'ms';const piece=el.querySelector('.piece');if(piece){piece.classList.add('falling');if(piece.textContent===PIECES.k)piece.classList.add('king-falling');piece.style.animationDelay=((r*3+c)%7)*80+'ms';}}});
   playTrapdoorSound();
   setTimeout(()=>{animating=false;state=after;render();maybeEngine();},1650);
 }
@@ -200,15 +229,16 @@ function doMove(m){ensureAudio();
 }
 function maybeEngine(){
   if(state.over||$('#mode').value!=='engine'||state.turn===$('#side').value)return;
-  thinking=true;render();
-  setTimeout(()=>{const m=engineMove();thinking=false;if(m)doMove(m);else render();},80);
+  thinking=true;render();const token=++engineToken;
+  setTimeout(()=>{if(token!==engineToken)return;const m=engineMove();thinking=false;const note=document.querySelector('#engineNote');if(note&&lastEngineMs!==null)note.textContent=`엔진: 내장 JS 엔진 · 생각 시간 ${lastEngineMs}ms`;if(m)doMove(m);else render();},80);
 }
-function newGame(){const variant=document.querySelector('#variant')?.value||'trapdoor';state=initialState(variant);const titles={trapdoor:['Trap Door Chess','흑의 12번째 수가 끝나면 바깥 테두리 칸이 떨어집니다. 테두리 위 기물은 추락하고, 킹이 떨어지면 즉시 패배합니다.'],frog:['역개구리 체스','1·2랭크와 7·8랭크를 맞바꾼 배치입니다. 기물이 앞줄, 폰이 뒷줄에서 시작합니다. 캐슬링은 없습니다.'],'no-castling':['No Castling Chess','캐슬링이 금지된 체스입니다. 킹을 직접 걸어서 안전하게 만드세요.']};document.querySelector('h1').textContent=titles[variant][0];document.querySelector('header p').textContent=titles[variant][1];history=[];selected=null;legalCache=[];thinking=false;flipped=$('#side').value==='b'&&$('#mode').value==='engine';render();maybeEngine();}
+function newGame(){const variant=document.querySelector('#variant')?.value||'trapdoor';state=initialState(variant);const titles={trapdoor:['Trap Door Chess','흑의 12번째 수가 끝나면 바깥 테두리 칸이 떨어집니다. 테두리 위 기물은 추락하고, 킹이 떨어지면 즉시 패배합니다.'],frog:['역개구리 체스','1·2랭크와 7·8랭크를 맞바꾼 배치입니다. 기물이 앞줄, 폰이 뒷줄에서 시작합니다. 캐슬링은 없습니다.'],'no-castling':['No Castling Chess','캐슬링이 금지된 체스입니다. 킹을 직접 걸어서 안전하게 만드세요.'],koth:['King of the Hill','킹을 중앙 네 칸(d4·e4·d5·e5) 중 하나에 먼저 도착시키면 승리합니다.'],'three-check':['3-Check Chess','상대에게 체크를 3번 걸면 승리합니다. 체크메이트도 승리입니다.']};document.querySelector('h1').textContent=titles[variant][0];document.querySelector('header p').textContent=titles[variant][1];history=[];selected=null;legalCache=[];thinking=false;engineToken++;flipped=$('#side').value==='b'&&$('#mode').value==='engine';render();maybeEngine();}
 if(typeof document!=='undefined'){$('#newGame').onclick=newGame;
 $('#mode').onchange=newGame;$('#side').onchange=newGame;const vs=document.querySelector('#variant');if(vs)vs.onchange=newGame;
 $('#flip').onclick=()=>{flipped=!flipped;render();};
-$('#undo').onclick=()=>{if(thinking||!history.length)return;const steps=$('#mode').value==='engine'&&history.length>=2?2:1;let last;for(let i=0;i<steps;i++)last=history.pop();state=last.state;selected=null;legalCache=[];render();};
-const muteBtn=$('#mute');if(muteBtn)muteBtn.onclick=()=>{muted=!muted;muteBtn.textContent=muted?'소리 켜기':'소리 끄기';if(!muted)ensureAudio();};
+$('#undo').onclick=()=>{if(!history.length)return;engineToken++;thinking=false;const steps=$('#mode').value==='engine'&&history.length>=2?2:1;let last;for(let i=0;i<steps;i++)last=history.pop();state=last.state;selected=null;legalCache=[];render();};
+const muteBtn=$('#mute');if(muteBtn)muteBtn.onclick=()=>{muted=!muted;muteBtn.setAttribute('aria-pressed',String(muted));muteBtn.textContent=muted?'소리 켜기':'소리 끄기';if(!muted)ensureAudio();};
 document.addEventListener('pointerdown',ensureAudio,{once:true});
+const vol=document.querySelector('#volume');if(vol)vol.oninput=()=>{volume=vol.value/100;if(masterGainNode)masterGainNode.gain.value=volume;};
 newGame();}
-if(typeof module!=='undefined')module.exports={initialState,legalMoves,applyMove,dropTrapdoor,isRim,playTrapdoorSound,playMoveSound,inCheck};
+if(typeof module!=='undefined')module.exports={initialState,legalMoves,applyMove,dropTrapdoor,isRim,playTrapdoorSound,playMoveSound,inCheck,evaluate};
