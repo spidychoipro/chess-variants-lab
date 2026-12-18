@@ -130,7 +130,9 @@ function render(){
   }
   const turnName=state.turn==='w'?'백':'흑';
   $('#status').textContent=state.over?(state.winner?`${state.winner==='w'?'백':'흑'} 승리 — ${state.reason}`:`무승부 — ${state.reason}`):`${turnName} 차례${inCheck(state,state.turn)?' · 체크!':''}${thinking?' · 엔진 생각 중…':''}`;
-  $('#countdown').textContent=state.dropped?'함정문 열림 · 6×6 보드':`함정문까지 ${Math.max(0,12-state.full+ (state.turn==='w'?1:0))}라운드`;
+  const remain=Math.max(0,12-state.full+(state.turn==='w'?1:0));
+  $('#countdown').textContent=state.dropped?'열림 · 6×6':'라운드 남음';
+  const cn=document.querySelector('#countdownNumber'); if(cn){cn.textContent=state.dropped?'6×6':remain; cn.classList.toggle('danger',!state.dropped&&remain<=3);}
   $('#moves').innerHTML=history.map((h,i)=>i%2===0?`<li>${h.text}${history[i+1]?' '+history[i+1].text:''}</li>`:'').join('');
 }
 function humanTurn(){return $('#mode').value==='local'||state.turn===$('#side').value;}
